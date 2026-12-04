@@ -98,18 +98,18 @@ document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => setMode
 const allCities = () => $("#f [name=all_cities]").checked;
 const cityOk = t => allCities() || t.city === DATA.default_city;
 
-// Fill the movie / theater dropdowns, keeping the current selection when it is still available.
+// Fill the movie (most showtimes first) / theater dropdowns, keeping the current selection when it is still available.
 function fillLists() {
   const now = taipeiNow(), stats = new Map();
   for (const s of SHOWS) {
     if (s.start_at < now || !cityOk(s.t)) continue;
-    const x = stats.get(s.mi) || { m: s.m, shows: 0, th: new Set() };
-    x.shows++; x.th.add(s.t); stats.set(s.mi, x);
+    const x = stats.get(s.mi) || { m: s.m, shows: 0 };
+    x.shows++; stats.set(s.mi, x);
   }
   const mSel = $("#movie"), tSel = $("#theater"), mKeep = mSel.value, tKeep = tSel.value;
   mSel.innerHTML = `<option value="">${mode === "movie" ? "請選擇電影" : "全部電影"}</option>` +
     [...stats].sort((a, b) => b[1].shows - a[1].shows)
-      .map(([mi, x]) => `<option value="${mi}">${esc(x.m.title)}（${x.th.size} 間・${x.shows} 場）</option>`).join("");
+      .map(([mi, x]) => `<option value="${mi}">${esc(x.m.title)}</option>`).join("");
   const byCity = new Map();
   for (const t of DATA.theaters.filter(cityOk)) {
     if (!byCity.has(t.city)) byCity.set(t.city, []);
@@ -133,9 +133,7 @@ async function load() {
     return { t, m, mi: String(mi), start_at, version: DATA.versions[vi], title: m.title, theater: t.name,
              address: t.address, runtime_min: m.runtime_min };
   });
-  const lr = DATA.last_run;
-  $("#lastrun").textContent = `資料更新：${DATA.generated_at.replace("T", " ").slice(0, 16)}` +
-    (lr ? `・${lr.theaters_ok}/${lr.theaters_total} 間影城` : "");
+  $("#lastrun").textContent = `資料更新：${DATA.generated_at.replace("T", " ").slice(0, 16)}`;
   const sel = $("#date"), today = taipeiNow().slice(0, 10);
   for (let i = 0; i < 7; i++) {
     const v = addDays(today, i);
