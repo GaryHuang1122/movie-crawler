@@ -18,10 +18,18 @@
   .tabs { display:flex; gap:6px; margin:12px 0; }
   .tabs button { flex:1; padding:10px; border:1px solid var(--line); background:var(--card); color:var(--fg); border-radius:10px; font-size:1rem; cursor:pointer; }
   .tabs button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
-  form { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; display:grid; gap:10px; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); align-items:end; }
-  label { display:flex; flex-direction:column; gap:4px; font-size:.8rem; color:var(--muted); }
-  input, select { font-size:1rem; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--fg); width:100%; }
-  form button { padding:10px; font-size:1rem; border:0; border-radius:8px; background:var(--accent); color:#fff; cursor:pointer; }
+  form { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; display:grid; gap:10px 10px;
+         grid-template-columns: repeat(2, minmax(0, 1fr)); align-items:end; }
+  form .wide { grid-column: 1 / -1; }
+  @media (min-width: 720px) { form { grid-template-columns: repeat(4, minmax(0, 1fr)); } form .wide { grid-column: span 2; } }
+  label { display:flex; flex-direction:column; gap:4px; font-size:.8rem; color:var(--muted); min-width:0; }
+  /* 16px font keeps iOS from zooming in; fixed height keeps every control the same size. */
+  select { font-size:16px; height:42px; padding:0 30px 0 10px; border:1px solid var(--line); border-radius:8px; color:var(--fg); width:100%; min-width:0;
+           -webkit-appearance:none; appearance:none; text-overflow:ellipsis;
+           background: var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%236b7280' stroke-width='2'/%3E%3C/svg%3E") no-repeat right 10px center; }
+  .check { flex-direction:row; align-items:center; gap:8px; height:42px; font-size:.9rem; color:var(--fg); }
+  .check input { width:18px; height:18px; margin:0; }
+  form button { height:42px; font-size:1rem; border:0; border-radius:8px; background:var(--accent); color:#fff; cursor:pointer; }
   .hidden { display:none !important; }
   #summary { margin:14px 2px 8px; color:var(--muted); font-size:.9rem; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin-bottom:10px; }
@@ -51,19 +59,15 @@
   </div>
 
   <form id="f" autocomplete="off">
-    <label class="f-movie">電影<input name="movie" list="movies" placeholder="例：柯南"></label>
-    <label class="f-theater">影城<input name="theater" list="theaters" placeholder="例：信義威秀"></label>
-    <label>日期
-      <select name="date" id="date"><option value="">未來 7 天</option></select>
-    </label>
-    <label>開始時間（起）<input name="time_from" type="time"></label>
-    <label>開始時間（迄）<input name="time_to" type="time"></label>
-    <label>版本<input name="version" placeholder="例：IMAX、英語"></label>
-    <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" name="all_cities" value="true" style="width:auto"> 包含新北市</label>
+    <label class="wide">電影<select name="movie" id="movie"></select></label>
+    <label class="wide">影城<select name="theater" id="theater"></select></label>
+    <label>日期<select name="date" id="date"><option value="">未來 7 天</option></select></label>
+    <label>版本<select name="version" id="version"><option value="">全部版本</option></select></label>
+    <label>開始時間（起）<select name="time_from" id="time_from"></select></label>
+    <label>開始時間（迄）<select name="time_to" id="time_to"></select></label>
+    <label class="check"><input type="checkbox" name="all_cities" value="true"> 包含新北市</label>
     <button type="submit">查詢</button>
   </form>
-  <datalist id="movies"></datalist>
-  <datalist id="theaters"></datalist>
 
   <div id="summary"></div>
   <div id="out"></div>
@@ -77,8 +81,6 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const WD = "日一二三四五六";
 const dayLabel = d => { const x = new Date(d + "T00:00"); return `${x.getMonth()+1}/${x.getDate()}(${WD[x.getDay()]})`; };
-// Same idea as db.normalize_title: drop whitespace/punctuation/symbols, lower-case.
-const norm = s => String(s || "").replace(/[\s\p{P}\p{S}_]+/gu, "").toLowerCase();
 // Current time in Taiwan as "YYYY-MM-DD HH:MM", independent of the viewer's time zone.
 const taipeiNow = () => new Date().toLocaleString("sv-SE", { timeZone: "Asia/Taipei" }).slice(0, 16);
 const addDays = (ymd, n) => { const d = new Date(ymd + "T12:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
@@ -88,26 +90,36 @@ let DATA = null, SHOWS = [], mode = "movie";
 function setMode(m) {
   mode = m;
   document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.mode === m));
-  $("#f [name=movie]").placeholder = m === "theater" ? "（選填）篩選電影" : "例：柯南";
-  $("#f [name=theater]").placeholder = m === "movie" ? "（選填）篩選影城" : "例：信義威秀";
   $("#out").innerHTML = ""; $("#summary").textContent = "";
+  if (DATA) { fillLists(); run(true); }
 }
 document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => setMode(b.dataset.mode));
 
 const allCities = () => $("#f [name=all_cities]").checked;
 const cityOk = t => allCities() || t.city === DATA.default_city;
 
+// Fill the movie / theater dropdowns, keeping the current selection when it is still available.
 function fillLists() {
   const now = taipeiNow(), stats = new Map();
   for (const s of SHOWS) {
     if (s.start_at < now || !cityOk(s.t)) continue;
-    const x = stats.get(s.m) || { shows: 0, th: new Set() };
-    x.shows++; x.th.add(s.t); stats.set(s.m, x);
+    const x = stats.get(s.mi) || { m: s.m, shows: 0, th: new Set() };
+    x.shows++; x.th.add(s.t); stats.set(s.mi, x);
   }
-  $("#movies").innerHTML = [...stats].sort((a, b) => b[1].shows - a[1].shows)
-    .map(([m, x]) => `<option value="${esc(m.title)}">${x.th.size} 間影城・${x.shows} 場</option>`).join("");
-  $("#theaters").innerHTML = DATA.theaters.filter(cityOk)
-    .map(t => `<option value="${esc(t.name)}">${esc(t.address)}${t.last_date ? "・場次至 " + t.last_date.slice(5) : "・無場次資料"}</option>`).join("");
+  const mSel = $("#movie"), tSel = $("#theater"), mKeep = mSel.value, tKeep = tSel.value;
+  mSel.innerHTML = `<option value="">${mode === "movie" ? "請選擇電影" : "全部電影"}</option>` +
+    [...stats].sort((a, b) => b[1].shows - a[1].shows)
+      .map(([mi, x]) => `<option value="${mi}">${esc(x.m.title)}（${x.th.size} 間・${x.shows} 場）</option>`).join("");
+  const byCity = new Map();
+  for (const t of DATA.theaters.filter(cityOk)) {
+    if (!byCity.has(t.city)) byCity.set(t.city, []);
+    byCity.get(t.city).push(t);
+  }
+  tSel.innerHTML = `<option value="">${mode === "theater" ? "請選擇影城" : "全部影城"}</option>` +
+    [...byCity].map(([city, ts]) => `<optgroup label="${esc(city)}">` + ts.map(t =>
+      `<option value="${esc(t.id)}">${esc(t.name)}${t.last_date ? "" : "（無場次）"}</option>`).join("") + `</optgroup>`).join("");
+  if ([...mSel.options].some(o => o.value === mKeep)) mSel.value = mKeep;
+  if ([...tSel.options].some(o => o.value === tKeep)) tSel.value = tKeep;
   const today = now.slice(0, 10);
   const partial = DATA.theaters.filter(t => cityOk(t) && (!t.last_date || t.last_date <= addDays(today, 1)));
   $("#partial").textContent = partial.length ? ` 以下影城來源僅提供近期場次：${partial.map(t => t.name).join("、")}。` : "";
@@ -118,8 +130,8 @@ async function load() {
   DATA = await r.json();
   SHOWS = DATA.shows.map(([ti, mi, start_at, vi]) => {
     const t = DATA.theaters[ti], m = DATA.movies[mi];
-    return { t, m, start_at, version: DATA.versions[vi], title: m.title, theater: t.name,
-             address: t.address, runtime_min: m.runtime_min, tn: norm(m.title), thn: norm(t.name) };
+    return { t, m, mi: String(mi), start_at, version: DATA.versions[vi], title: m.title, theater: t.name,
+             address: t.address, runtime_min: m.runtime_min };
   });
   const lr = DATA.last_run;
   $("#lastrun").textContent = `資料更新：${DATA.generated_at.replace("T", " ").slice(0, 16)}` +
@@ -129,6 +141,12 @@ async function load() {
     const v = addDays(today, i);
     sel.insertAdjacentHTML("beforeend", `<option value="${v}">${dayLabel(v)}${i === 0 ? " 今天" : ""}</option>`);
   }
+  $("#version").insertAdjacentHTML("beforeend", DATA.versions.filter(Boolean)
+    .map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join(""));
+  // Half-hour steps; the "until" list adds 23:59 so late shows can be included.
+  const slots = []; for (let h = 0; h < 24; h++) for (const m of ["00", "30"]) slots.push(`${String(h).padStart(2, "0")}:${m}`);
+  $("#time_from").innerHTML = `<option value="">不限</option>` + slots.map(x => `<option>${x}</option>`).join("");
+  $("#time_to").innerHTML = `<option value="">不限</option>` + [...slots.slice(1), "23:59"].map(x => `<option>${x}</option>`).join("");
   fillLists();
 }
 
@@ -136,10 +154,9 @@ function search(p) {
   const now = taipeiNow();
   let lo = now, hi = addDays(now.slice(0, 10), 7) + " 99:99";
   if (p.date) { lo = p.date + " 00:00" > now ? p.date + " 00:00" : now; hi = addDays(p.date, 1) + " 00:00"; }
-  const mq = norm(p.movie), tq = norm(p.theater), vq = (p.version || "").toLowerCase();
   return SHOWS.filter(s => s.start_at >= lo && s.start_at < hi && cityOk(s.t)
-    && (!mq || s.tn.includes(mq)) && (!tq || s.thn.includes(tq))
-    && (!vq || s.version.toLowerCase().includes(vq))
+    && (!p.movie || s.mi === p.movie) && (!p.theater || s.t.id === p.theater)
+    && (!p.version || s.version === p.version)
     && (!p.time_from || s.start_at.slice(11) >= p.time_from)
     && (!p.time_to || s.start_at.slice(11) <= p.time_to));
 }
@@ -177,23 +194,23 @@ function renderTable(rows) {
     `<td>${esc(r.title)}${r.version ? `<span class="ver">${esc(r.version)}</span>` : ""}</td><td>${esc(r.theater)}</td></tr>`).join("") + `</table>`;
 }
 
-$("#f").onsubmit = e => {
-  e.preventDefault();
+// silent = triggered by a dropdown change: don't nag when the required field is still empty.
+function run(silent) {
   if (!DATA) return;
-  const p = Object.fromEntries(new FormData(e.target));
-  if (mode === "movie" && !p.movie) { $("#summary").textContent = "請輸入電影名稱"; return; }
-  if (mode === "theater" && !p.theater) { $("#summary").textContent = "請輸入影城名稱"; return; }
-  if (mode === "time" && !p.date && !p.time_from && !p.time_to && !p.movie && !p.theater) {
-    $("#summary").textContent = "請至少指定日期或時間範圍"; return;
-  }
+  const p = Object.fromEntries(new FormData($("#f")));
+  const need = mode === "movie" && !p.movie ? "請選擇電影"
+             : mode === "theater" && !p.theater ? "請選擇影城"
+             : mode === "time" && !p.date && !p.time_from && !p.time_to && !p.movie && !p.theater ? "請至少指定日期或時間範圍" : "";
+  if (need) { $("#out").innerHTML = ""; $("#summary").textContent = silent ? "" : need; return; }
   const rows = search(p), LIMIT = 1500;
   $("#summary").textContent = rows.length ? `共 ${rows.length} 場${rows.length > LIMIT ? `（僅顯示前 ${LIMIT} 場）` : ""}` : "查無場次";
   const shown = rows.slice(0, LIMIT);
   $("#out").innerHTML = mode === "movie" ? renderGrouped(shown, "title", "theater")
                       : mode === "theater" ? renderGrouped(shown, "theater", "title")
                       : renderTable(shown);
-};
-$("#f [name=all_cities]").onchange = fillLists;
+}
+$("#f").onsubmit = e => { e.preventDefault(); run(false); };
+$("#f").onchange = e => { if (e.target.name === "all_cities") fillLists(); run(true); };
 
 load().catch(err => { $("#lastrun").textContent = "資料載入失敗：" + err; });
 </script>
