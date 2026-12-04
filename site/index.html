@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>臺北電影場次查詢</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --fg:#1d2330; --muted:#6b7280; --accent:#2563eb; --line:#e5e7eb; --chip:#eef2ff; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111318; --card:#1a1d24; --fg:#e7e9ee; --muted:#9aa1ad; --accent:#60a5fa; --line:#2a2f3a; --chip:#1e2a44; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Noto Sans TC", "PingFang TC", sans-serif; background:var(--bg); color:var(--fg); }
+  header { padding:16px 20px 8px; max-width:1000px; margin:auto; }
+  h1 { font-size:1.35rem; margin:0 0 4px; }
+  .sub { color:var(--muted); font-size:.85rem; }
+  main { max-width:1000px; margin:auto; padding:0 20px 40px; }
+  .tabs { display:flex; gap:6px; margin:12px 0; }
+  .tabs button { flex:1; padding:10px; border:1px solid var(--line); background:var(--card); color:var(--fg); border-radius:10px; font-size:1rem; cursor:pointer; }
+  .tabs button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  form { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; display:grid; gap:10px; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); align-items:end; }
+  label { display:flex; flex-direction:column; gap:4px; font-size:.8rem; color:var(--muted); }
+  input, select { font-size:1rem; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--fg); width:100%; }
+  form button { padding:10px; font-size:1rem; border:0; border-radius:8px; background:var(--accent); color:#fff; cursor:pointer; }
+  .hidden { display:none !important; }
+  #summary { margin:14px 2px 8px; color:var(--muted); font-size:.9rem; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin-bottom:10px; }
+  .card h3 { margin:0 0 6px; font-size:1.05rem; }
+  .card .meta { color:var(--muted); font-size:.8rem; margin-bottom:6px; }
+  .grp { margin:8px 0 2px; font-weight:600; font-size:.95rem; }
+  .ver { display:inline-block; font-size:.72rem; padding:1px 6px; border-radius:6px; background:var(--chip); color:var(--accent); margin-left:6px; font-weight:500; vertical-align:middle; }
+  .day { display:flex; gap:8px; padding:3px 0; font-size:.92rem; }
+  .day .d { color:var(--muted); min-width:76px; flex-shrink:0; font-variant-numeric: tabular-nums; }
+  .times { display:flex; flex-wrap:wrap; gap:4px 10px; font-variant-numeric: tabular-nums; }
+  table { width:100%; border-collapse:collapse; background:var(--card); border-radius:12px; overflow:hidden; }
+  td, th { padding:8px 10px; border-bottom:1px solid var(--line); text-align:left; font-size:.92rem; }
+  th { color:var(--muted); font-weight:500; font-size:.8rem; }
+  td.t { font-variant-numeric: tabular-nums; white-space:nowrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎬 臺北電影場次查詢</h1>
+  <div class="sub" id="lastrun">載入中…</div>
+</header>
+<main>
+  <div class="tabs">
+    <button data-mode="movie" class="on">依電影</button>
+    <button data-mode="theater">依影城</button>
+    <button data-mode="time">依時段</button>
+  </div>
+
+  <form id="f" autocomplete="off">
+    <label class="f-movie">電影<input name="movie" list="movies" placeholder="例：柯南"></label>
+    <label class="f-theater">影城<input name="theater" list="theaters" placeholder="例：信義威秀"></label>
+    <label>日期
+      <select name="date" id="date"><option value="">未來 7 天</option></select>
+    </label>
+    <label>開始時間（起）<input name="time_from" type="time"></label>
+    <label>開始時間（迄）<input name="time_to" type="time"></label>
+    <label>版本<input name="version" placeholder="例：IMAX、英語"></label>
+    <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" name="all_cities" value="true" style="width:auto"> 包含新北市</label>
+    <button type="submit">查詢</button>
+  </form>
+  <datalist id="movies"></datalist>
+  <datalist id="theaters"></datalist>
+
+  <div id="summary"></div>
+  <div id="out"></div>
+</main>
+
+<footer style="max-width:1000px;margin:auto;padding:0 20px 30px;color:var(--muted);font-size:.8rem">
+  資料來源：<a href="https://www.atmovies.com.tw/" style="color:inherit">開眼電影網</a>，每日自動更新；實際場次以各影城公告為準。<span id="partial"></span>
+</footer>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const WD = "日一二三四五六";
+const dayLabel = d => { const x = new Date(d + "T00:00"); return `${x.getMonth()+1}/${x.getDate()}(${WD[x.getDay()]})`; };
+// Same idea as db.normalize_title: drop whitespace/punctuation/symbols, lower-case.
+const norm = s => String(s || "").replace(/[\s\p{P}\p{S}_]+/gu, "").toLowerCase();
+// Current time in Taiwan as "YYYY-MM-DD HH:MM", independent of the viewer's time zone.
+const taipeiNow = () => new Date().toLocaleString("sv-SE", { timeZone: "Asia/Taipei" }).slice(0, 16);
+const addDays = (ymd, n) => { const d = new Date(ymd + "T12:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+
+let DATA = null, SHOWS = [], mode = "movie";
+
+function setMode(m) {
+  mode = m;
+  document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.mode === m));
+  $("#f [name=movie]").placeholder = m === "theater" ? "（選填）篩選電影" : "例：柯南";
+  $("#f [name=theater]").placeholder = m === "movie" ? "（選填）篩選影城" : "例：信義威秀";
+  $("#out").innerHTML = ""; $("#summary").textContent = "";
+}
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => setMode(b.dataset.mode));
+
+const allCities = () => $("#f [name=all_cities]").checked;
+const cityOk = t => allCities() || t.city === DATA.default_city;
+
+function fillLists() {
+  const now = taipeiNow(), stats = new Map();
+  for (const s of SHOWS) {
+    if (s.start_at < now || !cityOk(s.t)) continue;
+    const x = stats.get(s.m) || { shows: 0, th: new Set() };
+    x.shows++; x.th.add(s.t); stats.set(s.m, x);
+  }
+  $("#movies").innerHTML = [...stats].sort((a, b) => b[1].shows - a[1].shows)
+    .map(([m, x]) => `<option value="${esc(m.title)}">${x.th.size} 間影城・${x.shows} 場</option>`).join("");
+  $("#theaters").innerHTML = DATA.theaters.filter(cityOk)
+    .map(t => `<option value="${esc(t.name)}">${esc(t.address)}${t.last_date ? "・場次至 " + t.last_date.slice(5) : "・無場次資料"}</option>`).join("");
+  const today = now.slice(0, 10);
+  const partial = DATA.theaters.filter(t => cityOk(t) && (!t.last_date || t.last_date <= addDays(today, 1)));
+  $("#partial").textContent = partial.length ? ` 以下影城來源僅提供近期場次：${partial.map(t => t.name).join("、")}。` : "";
+}
+
+async function load() {
+  const r = await fetch("data/showtimes.json", { cache: "no-cache" });
+  DATA = await r.json();
+  SHOWS = DATA.shows.map(([ti, mi, start_at, vi]) => {
+    const t = DATA.theaters[ti], m = DATA.movies[mi];
+    return { t, m, start_at, version: DATA.versions[vi], title: m.title, theater: t.name,
+             address: t.address, runtime_min: m.runtime_min, tn: norm(m.title), thn: norm(t.name) };
+  });
+  const lr = DATA.last_run;
+  $("#lastrun").textContent = `資料更新：${DATA.generated_at.replace("T", " ").slice(0, 16)}` +
+    (lr ? `・${lr.theaters_ok}/${lr.theaters_total} 間影城` : "");
+  const sel = $("#date"), today = taipeiNow().slice(0, 10);
+  for (let i = 0; i < 7; i++) {
+    const v = addDays(today, i);
+    sel.insertAdjacentHTML("beforeend", `<option value="${v}">${dayLabel(v)}${i === 0 ? " 今天" : ""}</option>`);
+  }
+  fillLists();
+}
+
+function search(p) {
+  const now = taipeiNow();
+  let lo = now, hi = addDays(now.slice(0, 10), 7) + " 99:99";
+  if (p.date) { lo = p.date + " 00:00" > now ? p.date + " 00:00" : now; hi = addDays(p.date, 1) + " 00:00"; }
+  const mq = norm(p.movie), tq = norm(p.theater), vq = (p.version || "").toLowerCase();
+  return SHOWS.filter(s => s.start_at >= lo && s.start_at < hi && cityOk(s.t)
+    && (!mq || s.tn.includes(mq)) && (!tq || s.thn.includes(tq))
+    && (!vq || s.version.toLowerCase().includes(vq))
+    && (!p.time_from || s.start_at.slice(11) >= p.time_from)
+    && (!p.time_to || s.start_at.slice(11) <= p.time_to));
+}
+
+function group(rows, outerKey, innerKey) {
+  const out = new Map();
+  for (const r of rows) {
+    const o = r[outerKey], i = r[innerKey] + "\u0000" + (r.version || "");
+    if (!out.has(o)) out.set(o, { first: r, inner: new Map() });
+    const inner = out.get(o).inner;
+    if (!inner.has(i)) inner.set(i, { name: r[innerKey], version: r.version, days: new Map() });
+    const days = inner.get(i).days, d = r.start_at.slice(0, 10);
+    if (!days.has(d)) days.set(d, []);
+    days.get(d).push(r.start_at.slice(11));
+  }
+  return out;
+}
+
+function renderGrouped(rows, outerKey, innerKey) {
+  return [...group(rows, outerKey, innerKey)].map(([o, { first, inner }]) => {
+    const meta = outerKey === "title"
+      ? (first.runtime_min ? `片長 ${first.runtime_min} 分・` : "") + `${new Set(rows.filter(r => r.title === o).map(r => r.theater)).size} 間影城`
+      : esc(first.address);
+    return `<div class="card"><h3>${esc(o)}</h3><div class="meta">${meta}</div>` +
+      [...inner.values()].map(x =>
+        `<div class="grp">${esc(x.name)}${x.version ? `<span class="ver">${esc(x.version)}</span>` : ""}</div>` +
+        [...x.days].map(([d, ts]) => `<div class="day"><span class="d">${dayLabel(d)}</span><span class="times">${ts.map(t => `<span>${t}</span>`).join("")}</span></div>`).join("")
+      ).join("") + `</div>`;
+  }).join("");
+}
+
+function renderTable(rows) {
+  return `<table><tr><th>時間</th><th>電影</th><th>影城</th></tr>` + rows.map(r =>
+    `<tr><td class="t">${dayLabel(r.start_at.slice(0, 10))} ${r.start_at.slice(11)}</td>` +
+    `<td>${esc(r.title)}${r.version ? `<span class="ver">${esc(r.version)}</span>` : ""}</td><td>${esc(r.theater)}</td></tr>`).join("") + `</table>`;
+}
+
+$("#f").onsubmit = e => {
+  e.preventDefault();
+  if (!DATA) return;
+  const p = Object.fromEntries(new FormData(e.target));
+  if (mode === "movie" && !p.movie) { $("#summary").textContent = "請輸入電影名稱"; return; }
+  if (mode === "theater" && !p.theater) { $("#summary").textContent = "請輸入影城名稱"; return; }
+  if (mode === "time" && !p.date && !p.time_from && !p.time_to && !p.movie && !p.theater) {
+    $("#summary").textContent = "請至少指定日期或時間範圍"; return;
+  }
+  const rows = search(p), LIMIT = 1500;
+  $("#summary").textContent = rows.length ? `共 ${rows.length} 場${rows.length > LIMIT ? `（僅顯示前 ${LIMIT} 場）` : ""}` : "查無場次";
+  const shown = rows.slice(0, LIMIT);
+  $("#out").innerHTML = mode === "movie" ? renderGrouped(shown, "title", "theater")
+                      : mode === "theater" ? renderGrouped(shown, "theater", "title")
+                      : renderTable(shown);
+};
+$("#f [name=all_cities]").onchange = fillLists;
+
+load().catch(err => { $("#lastrun").textContent = "資料載入失敗：" + err; });
+</script>
+</body>
+</html>
