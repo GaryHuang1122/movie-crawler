@@ -2,7 +2,8 @@ name: crawl-and-deploy
 
 on:
   schedule:
-    # 06:17 and 13:17 Taiwan time (UTC+8)
+    # 00:37 (atmovies refreshes around 00:03), 06:17 and 13:17 Taiwan time (UTC+8)
+    - cron: "37 16 * * *"
     - cron: "17 22,5 * * *"
   workflow_dispatch:
   push:

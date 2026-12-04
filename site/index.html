@@ -86,6 +86,7 @@ const taipeiNow = () => new Date().toLocaleString("sv-SE", { timeZone: "Asia/Tai
 const addDays = (ymd, n) => { const d = new Date(ymd + "T12:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 
 let DATA = null, SHOWS = [], mode = "movie";
+const UPCOMING = new Set();  // theater ids that still have shows from now on
 
 function setMode(m) {
   mode = m;
@@ -101,10 +102,12 @@ const cityOk = t => allCities() || t.city === DATA.default_city;
 // Fill the movie (most showtimes first) / theater dropdowns, keeping the current selection when it is still available.
 function fillLists() {
   const now = taipeiNow(), stats = new Map();
+  UPCOMING.clear();
   for (const s of SHOWS) {
     if (s.start_at < now || !cityOk(s.t)) continue;
     const x = stats.get(s.mi) || { m: s.m, shows: 0 };
     x.shows++; stats.set(s.mi, x);
+    UPCOMING.add(s.t.id);
   }
   const mSel = $("#movie"), tSel = $("#theater"), mKeep = mSel.value, tKeep = tSel.value;
   mSel.innerHTML = `<option value="">${mode === "movie" ? "請選擇電影" : "全部電影"}</option>` +
@@ -117,7 +120,7 @@ function fillLists() {
   }
   tSel.innerHTML = `<option value="">${mode === "theater" ? "請選擇影城" : "全部影城"}</option>` +
     [...byCity].map(([city, ts]) => `<optgroup label="${esc(city)}">` + ts.map(t =>
-      `<option value="${esc(t.id)}">${esc(t.name)}${t.last_date ? "" : "（無場次）"}</option>`).join("") + `</optgroup>`).join("");
+      `<option value="${esc(t.id)}">${esc(t.name)}${UPCOMING.has(t.id) ? "" : "（目前無場次）"}</option>`).join("") + `</optgroup>`).join("");
   if ([...mSel.options].some(o => o.value === mKeep)) mSel.value = mKeep;
   if ([...tSel.options].some(o => o.value === tKeep)) tSel.value = tKeep;
   const today = now.slice(0, 10);
@@ -201,7 +204,11 @@ function run(silent) {
              : mode === "time" && !p.date && !p.time_from && !p.time_to && !p.movie && !p.theater ? "請至少指定日期或時間範圍" : "";
   if (need) { $("#out").innerHTML = ""; $("#summary").textContent = silent ? "" : need; return; }
   const rows = search(p), LIMIT = 1500;
-  $("#summary").textContent = rows.length ? `共 ${rows.length} 場${rows.length > LIMIT ? `（僅顯示前 ${LIMIT} 場）` : ""}` : "查無場次";
+  let empty = "查無場次";
+  if (p.theater && !UPCOMING.has(p.theater)) {
+    empty = `開眼電影網目前沒有這間影城接下來的場次（部分影城只提前公布幾天），資料更新於 ${DATA.generated_at.replace("T", " ").slice(0, 16)}`;
+  }
+  $("#summary").textContent = rows.length ? `共 ${rows.length} 場${rows.length > LIMIT ? `（僅顯示前 ${LIMIT} 場）` : ""}` : empty;
   const shown = rows.slice(0, LIMIT);
   $("#out").innerHTML = mode === "movie" ? renderGrouped(shown, "title", "theater")
                       : mode === "theater" ? renderGrouped(shown, "theater", "title")
